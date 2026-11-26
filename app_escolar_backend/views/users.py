@@ -18,6 +18,14 @@ class AdminAll(generics.CreateAPIView):
             return Response({"message":"Administrador no encontrado"}, 404)
         return Response(AdminSerializer(admin, many=False).data, 200)
 
+class AdminLista(generics.CreateAPIView):
+    # Obtener la lista de todos los administradores activos (requiere token)
+    permission_classes = (permissions.IsAuthenticated,)
+    def get(self, request, *args, **kwargs):
+        admins = Administradores.objects.filter(user__is_active=True).order_by("id")
+        lista = AdminSerializer(admins, many=True).data
+        return Response(lista, 200)
+
 class AdminView(generics.CreateAPIView):
     # Permisos por método (sobrescribe el comportamiento default)
     # Verifica que el usuario esté autenticado para las peticiones GET, PUT y DELETE

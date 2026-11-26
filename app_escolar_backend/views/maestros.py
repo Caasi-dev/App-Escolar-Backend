@@ -19,6 +19,14 @@ class MaestrosAll(generics.CreateAPIView):
             return Response({"message":"Maestro no encontrado"}, 404)
         return Response(MaestroSerializer(maestro, many=False).data, 200)
 
+class MaestrosLista(generics.CreateAPIView):
+    # Obtener la lista de todos los maestros activos (requiere token)
+    permission_classes = (permissions.IsAuthenticated,)
+    def get(self, request, *args, **kwargs):
+        maestros = Maestros.objects.filter(user__is_active=True).order_by("id")
+        lista = MaestroSerializer(maestros, many=True).data
+        return Response(lista, 200)
+
 class MaestrosView(generics.CreateAPIView):
     # Permisos por método (sobrescribe el comportamiento default)
     # Verifica que el usuario esté autenticado para las peticiones GET, PUT y DELETE
