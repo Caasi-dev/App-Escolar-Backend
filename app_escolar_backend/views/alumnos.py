@@ -8,6 +8,11 @@ from rest_framework import generics
 from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import Group
+from app_escolar_backend.views.comun import (
+    CAMPOS_USUARIO, respuesta_faltantes, a_fecha, mayusculas
+)
+
+ROL = "alumno"
 
 class AlumnosAll(generics.CreateAPIView):
     permission_classes = (permissions.IsAuthenticated,)
@@ -42,49 +47,49 @@ class AlumnosView(generics.CreateAPIView):
         user = UserSerializer(data=request.data)
         
         if user.is_valid():
+            error = respuesta_faltantes(request.data, CAMPOS_USUARIO)
+            if error:
+                return error
             #Grabar datos del usuario --- esto va en la tabla authUser
-            role = request.data.get('rol') or 'alumno'
             first_name = request.data['first_name']
             last_name = request.data['last_name']
             email = request.data['email']
             password = request.data['password']
+            try:
+                fecha_nacimiento = a_fecha(request.data.get("fecha_nacimiento"))
+            except ValueError as e:
+                return Response({"message": str(e)}, 400)
             #Valida si existe el usuario o bien el email registrado
-            existing_user = User.objects.filter(email=email).first()
-
-            if existing_user:
-                return Response({"message":"Usuario "+email+", ya está registrado"},400)
+            if User.objects.filter(Q(email=email) | Q(username=email)).exists():
+                return Response({"message":"El usuario "+email+" ya está registrado"},400)
 
             #Función para mandar a registrar a la BD
             user = User.objects.create( username = email,
                                         email = email,
                                         first_name = first_name,
                                         last_name = last_name,
-                                        is_active = 1)
+                                        is_active = True)
 
-
-            user.save()
             #Cifrar la contraseña
             user.set_password(password)
             user.save()
 
-            #Se guardan en la BD el tipo de rol -> Alumno
-            group, created = Group.objects.get_or_create(name=role)
-            user.groups.add(group)
-            user.save()
+            # El rol lo define el servidor, no el cliente
+            group, created = Group.objects.get_or_create(name=ROL)
+            group.user_set.add(user)
 
             #Almacenar los datos adicionales del alumno
             alumno = Alumnos.objects.create(user=user,
-                                            matricula= request.data["matricula"],
-                                            fecha_nacimiento= request.data["fecha_nacimiento"],
-                                            curp= request.data["curp"].upper(),
-                                            first_name= request.data["first_name"],
-                                            last_name= request.data["last_name"],
+                                            matricula= request.data.get("matricula"),
+                                            fecha_nacimiento= fecha_nacimiento,
+                                            curp= mayusculas(request.data.get("curp")),
+                                            first_name= first_name,
+                                            last_name= last_name,
                                             password= user.password,
-                                            rfc= request.data["rfc"].upper(),
-                                            edad= request.data["edad"],
-                                            telefono= request.data["telefono"],
-                                            ocupacion= request.data["ocupacion"])
-            alumno.save()
+                                            rfc= mayusculas(request.data.get("rfc")),
+                                            edad= request.data.get("edad"),
+                                            telefono= request.data.get("telefono"),
+                                            ocupacion= request.data.get("ocupacion"))
 
             return Response({"Alumno creado correctamente": alumno.id }, 201)
 

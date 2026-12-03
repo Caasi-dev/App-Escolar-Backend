@@ -8,7 +8,18 @@ from rest_framework import generics
 from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import Group
+from django.utils import timezone
 import json
+from app_escolar_backend.views.comun import (
+    CAMPOS_USUARIO, respuesta_faltantes, a_fecha, mayusculas, rol_de, prohibido, buscar_perfil
+)
+
+ROL = "maestro"
+ROL_ADMIN = "administrador"
+
+def puede_gestionar(user, maestro):
+    # Un administrador gestiona a cualquier maestro; un maestro solo su propio registro
+    return rol_de(user) == ROL_ADMIN or (rol_de(user) == ROL and maestro.user_id == user.id)
 
 class MaestrosAll(generics.CreateAPIView):
     permission_classes = (permissions.IsAuthenticated,)
@@ -35,6 +46,68 @@ class MaestrosView(generics.CreateAPIView):
             return [permissions.IsAuthenticated()]
         return []  # POST no requiere autenticación
 
+    # Obtener un maestro por id (GET /maestros/?id=)
+    def get(self, request, *args, **kwargs):
+        maestro, error = buscar_perfil(Maestros, request.query_params.get("id"))
+        if error:
+            return error
+        if not puede_gestionar(request.user, maestro):
+            return prohibido("No tienes permiso para ver este maestro")
+        return Response(MaestroSerializer(maestro).data, 200)
+
+    # Actualizar datos de un maestro (PUT /maestros/); el email y la contraseña no se modifican
+    @transaction.atomic
+    def put(self, request, *args, **kwargs):
+        maestro, error = buscar_perfil(Maestros, request.data.get("id"))
+        if error:
+            return error
+        if not puede_gestionar(request.user, maestro):
+            return prohibido("No tienes permiso para editar este maestro")
+        error = respuesta_faltantes(request.data, ["first_name", "last_name"])
+        if error:
+            return error
+        materias = request.data.get("materias_array", maestro.materias_array)
+        if not isinstance(materias, list):
+            return Response({"message": "materias_array debe ser una lista"}, 400)
+        try:
+            fecha_nacimiento = a_fecha(request.data.get("fecha_nacimiento")) or maestro.fecha_nacimiento
+        except ValueError as e:
+            return Response({"message": str(e)}, 400)
+
+        area_investigacion = request.data.get("area_investigacion", maestro.area_investigacion)
+        if isinstance(area_investigacion, list):
+            area_investigacion = json.dumps(area_investigacion)
+
+        maestro.user.first_name = request.data["first_name"]
+        maestro.user.last_name = request.data["last_name"]
+        maestro.user.save()
+
+        maestro.first_name = request.data["first_name"]
+        maestro.last_name = request.data["last_name"]
+        maestro.id_trabajador = request.data.get("id_trabajador", maestro.id_trabajador)
+        maestro.fecha_nacimiento = fecha_nacimiento
+        maestro.telefono = request.data.get("telefono", maestro.telefono)
+        maestro.rfc = mayusculas(request.data.get("rfc", maestro.rfc))
+        maestro.cubiculo = request.data.get("cubiculo", maestro.cubiculo)
+        maestro.edad = request.data.get("edad", maestro.edad)
+        maestro.area_investigacion = area_investigacion
+        maestro.materias_array = materias
+        maestro.update = timezone.now()
+        maestro.save()
+        return Response({"message": "Maestro actualizado correctamente", "maestro": MaestroSerializer(maestro).data}, 200)
+
+    # Eliminar por completo un maestro y su usuario (DELETE /maestros/?id=)
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        maestro, error = buscar_perfil(Maestros, request.query_params.get("id"))
+        if error:
+            return error
+        if not puede_gestionar(request.user, maestro):
+            return prohibido("No tienes permiso para eliminar este maestro")
+        # Al borrar el User se eliminan en cascada su perfil y su token
+        maestro.user.delete()
+        return Response({"message": "Maestro eliminado correctamente"}, 200)
+
     #Registrar nuevo usuario
     @transaction.atomic
     def post(self, request, *args, **kwargs):
@@ -43,58 +116,57 @@ class MaestrosView(generics.CreateAPIView):
         user = UserSerializer(data=request.data)
         
         if user.is_valid():
+            error = respuesta_faltantes(request.data, CAMPOS_USUARIO)
+            if error:
+                return error
             #Grabar datos del usuario --- esto va en la tabla authUser
-            role = request.data.get('rol') or 'maestro'
             first_name = request.data['first_name']
             last_name = request.data['last_name']
             email = request.data['email']
             password = request.data['password']
+            materias = request.data.get("materias_array", [])
+            if not isinstance(materias, list):
+                return Response({"message": "materias_array debe ser una lista"}, 400)
+            try:
+                fecha_nacimiento = a_fecha(request.data.get("fecha_nacimiento"))
+            except ValueError as e:
+                return Response({"message": str(e)}, 400)
             #Valida si existe el usuario o bien el email registrado
-            existing_user = User.objects.filter(email=email).first()
-
-            if existing_user:
-                return Response({"message":"Usuario "+email+", ya está registrado"},400)
+            if User.objects.filter(Q(email=email) | Q(username=email)).exists():
+                return Response({"message":"El usuario "+email+" ya está registrado"},400)
 
             #Función para mandar a registrar a la BD
             user = User.objects.create( username = email,
                                         email = email,
                                         first_name = first_name,
                                         last_name = last_name,
-                                        is_active = 1)
+                                        is_active = True)
 
-
-            user.save()
             #Cifrar la contraseña
             user.set_password(password)
             user.save()
 
-            #Se guardan en la BD el tipo de rol -> Maestro
-            group, created = Group.objects.get_or_create(name=role)
-            user.groups.add(group)
-            user.save()
+            # El rol lo define el servidor, no el cliente
+            group, created = Group.objects.get_or_create(name=ROL)
+            group.user_set.add(user)
 
             #Almacenar los datos adicionales del maestro
             area_investigacion = request.data.get("area_investigacion")
             if isinstance(area_investigacion, list):
                 area_investigacion = json.dumps(area_investigacion)
 
-            materias_array = request.data.get("materias_array", [])
-            if not isinstance(materias_array, str):
-                materias_array = json.dumps(materias_array)
-
             maestro = Maestros.objects.create(user=user,
-                                            id_trabajador= request.data["id_trabajador"],
-                                            fecha_nacimiento= request.data["fecha_nacimiento"],
-                                            first_name= request.data["first_name"],
-                                            last_name= request.data["last_name"],
+                                            id_trabajador= request.data.get("id_trabajador"),
+                                            fecha_nacimiento= fecha_nacimiento,
+                                            first_name= first_name,
+                                            last_name= last_name,
                                             password= user.password,
-                                            telefono= request.data["telefono"],
-                                            rfc= request.data["rfc"].upper(),
-                                            cubiculo= request.data["cubiculo"],
+                                            telefono= request.data.get("telefono"),
+                                            rfc= mayusculas(request.data.get("rfc")),
+                                            cubiculo= request.data.get("cubiculo"),
                                             edad= request.data.get("edad"),
                                             area_investigacion= area_investigacion,
-                                            materias_array= materias_array)
-            maestro.save()
+                                            materias_array= materias)
 
             return Response({"Maestro creado correctamente": maestro.id }, 201)
 

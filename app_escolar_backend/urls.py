@@ -7,6 +7,7 @@ from app_escolar_backend.views import users
 from app_escolar_backend.views import auth
 from app_escolar_backend.views import alumnos
 from app_escolar_backend.views import maestros
+from app_escolar_backend.views import graficas
 
 urlpatterns = [
     #Panel de administración de Django
@@ -16,15 +17,21 @@ urlpatterns = [
     #Admin Data
         path('lista-admins/', users.AdminLista.as_view()),
     #Create Alumno
-        path('alumno/',alumnos.AlumnosView.as_view()),
+        path('alumnos/', alumnos.AlumnosView.as_view()),
+        path('alumno/', alumnos.AlumnosView.as_view()),
     #Alumno Data
         path('lista-alumnos/', alumnos.AlumnosLista.as_view()),
-    #Craete Maestro
-        path('maestro/',maestros.MaestrosView.as_view()),
+    #Create Maestro
+        path('maestros/', maestros.MaestrosView.as_view()),
+        path('maestro/', maestros.MaestrosView.as_view()),
     #Maestro Data
         path('lista-maestros/', maestros.MaestrosLista.as_view()),
+    #Estadísticas para las gráficas (solo administrador y maestro)
+        path('estadisticas/', graficas.EstadisticasView.as_view()),
     #Login
         path('login/', auth.CustomAuthToken.as_view()),
+    #Verificar sesión
+        path('verificar-sesion/', auth.VerificarSesion.as_view()),
     #Logout
         path('logout/', auth.Logout.as_view())
 ]
