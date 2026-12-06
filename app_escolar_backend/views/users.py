@@ -97,6 +97,22 @@ class AdminView(generics.CreateAPIView):
         Token.objects.filter(user=admin.user).delete()
         return Response({"message": "Administrador desactivado correctamente"}, 200)
 
+    # Desactivar un administrador vía DELETE /admin/?id= (sin borrarlo de la BD)
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        if rol_de(request.user) != ROL:
+            return prohibido(SOLO_ADMIN)
+        admin, error = buscar_perfil(Administradores, request.query_params.get("id"))
+        if error:
+            return error
+        if admin.user_id == request.user.id:
+            return prohibido("No puedes desactivar tu propia cuenta")
+
+        admin.user.is_active = False
+        admin.user.save()
+        Token.objects.filter(user=admin.user).delete()
+        return Response({"message": "Administrador desactivado correctamente"}, 200)
+
     #Registrar nuevo usuario
     @transaction.atomic
     def post(self, request, *args, **kwargs):
