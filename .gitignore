@@ -57,3 +57,13 @@ sistema_fcc_api/migrations
 # Upload data
 /uploadData
 .DS_Store
+
+# Variables de entorno y secretos locales
+.env
+.env.*
+!.env.example
+
+# Entornos virtuales y estáticos recolectados
+venv/
+.venv/
+staticfiles/
